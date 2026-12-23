@@ -1,5 +1,31 @@
 # Release Notes
 
+## 1.6.1
+
+### Upgrading from 1.6.0
+
+**The setting `anonymousAllowed` is gone.** If you have set it, replace it with an access rule of
+`com.composum.sling.tools.impl.Server`, otherwise anonymous requests are rejected again:
+
+```json
+"accessRules": ["tools=everyone"]
+```
+
+### Access control
+
+- `anonymous` is now a principal like any other in `accessRules`, `everyone` includes it. Without a
+  matching rule only authenticated users have access; anonymous users can only read.
+- With such a rule anonymous users can also use the Package Manager, User Manager and Console where
+  these are activated. Exclude them with a rule of their own, e.g. `console=administrators`, if
+  you do not want that; the Console output is not filtered by JCR ACLs.
+
+See [Access control](README.md#access-control) for details.
+
+### Fixes
+
+- The Dashboard is no longer empty for anonymous users: its tiles, including those of your own
+  widgets, are shown where the access rules permit them.
+
 ## 1.6.0
 
 ### Upgrading from 1.5.0

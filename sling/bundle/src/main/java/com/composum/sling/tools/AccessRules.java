@@ -23,6 +23,10 @@ import java.util.function.Supplier;
  * entries. The keys form a hierarchy separated by '/' below the implicit root {@value #ROOT}: a
  * feature is permitted only if the rules of the root, of every parent and of its own key permit it.
  * A level without a rule restricts nothing; a rule without any principal blocks everybody.
+ * <p>
+ * {@value #ANONYMOUS} is a principal like any other, with one difference: without any applicable
+ * rule only authenticated users have access, an anonymous user needs a rule which grants it
+ * ({@link #grants}). As usual in a JCR, {@value #EVERYONE} includes the anonymous user.
  */
 public class AccessRules {
 
@@ -33,6 +37,9 @@ public class AccessRules {
 
     /** the user id of a request without authentication */
     public static final String ANONYMOUS = "anonymous";
+
+    /** the group every user belongs to, the anonymous user included */
+    public static final String EVERYONE = "everyone";
 
     private static final String PRINCIPALS_ATTRIBUTE = AccessRules.class.getName() + "#principals";
 
@@ -82,6 +89,26 @@ public class AccessRules {
         return permitsLevel(key, principals);
     }
 
+    /**
+     * Like {@link #permits}, but not by default: at least one rule has to apply to the key.
+     *
+     * @param key        the feature key
+     * @param principals the user id and group ids of the user
+     * @return whether a rule applies and all applicable rules permit the feature
+     */
+    public boolean grants(@NotNull final String key, @NotNull final Supplier<Set<String>> principals) {
+        return isRestricted(key) && permits(key, principals);
+    }
+
+    private boolean isRestricted(@NotNull final String key) {
+        for (int end = key.indexOf('/'); end >= 0; end = key.indexOf('/', end + 1)) {
+            if (rules.containsKey(key.substring(0, end))) {
+                return true;
+            }
+        }
+        return rules.containsKey(ROOT) || rules.containsKey(key);
+    }
+
     private boolean permitsLevel(@NotNull final String key, @NotNull final Supplier<Set<String>> principals) {
         final Set<String> allowed = rules.get(key);
         return allowed == null || principals.get().stream().anyMatch(allowed::contains);
@@ -112,6 +139,7 @@ public class AccessRules {
             principals = new HashSet<>();
             final String userId = request.getResourceResolver().getUserID();
             principals.add(userId != null ? userId : ANONYMOUS);
+            principals.add(EVERYONE); // every user, even if the group is not readable
             final UserManager userManager = request.getResourceResolver().adaptTo(UserManager.class);
             if (userManager != null && userId != null) {
                 try {

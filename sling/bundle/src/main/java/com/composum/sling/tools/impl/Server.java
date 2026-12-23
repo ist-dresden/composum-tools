@@ -1,7 +1,6 @@
 package com.composum.sling.tools.impl;
 
 import com.composum.sling.browser.Browser;
-import com.composum.sling.dashboard.impl.Dashboard;
 import com.composum.sling.tools.AccessRules;
 import com.composum.sling.tools.Common;
 import com.composum.sling.tools.Manager;
@@ -69,9 +68,6 @@ public class Server extends SlingAllMethodsServlet implements Manager {
     /** the default URI of the login page */
     public static final String DEFAULT_LOGIN_URI = "/system/sling/form/login.html";
 
-    /** the only plugins an anonymous user can use (if allowed at all) */
-    private static final Set<String> ANONYMOUS_PLUGINS = Set.of(Browser.KEY, Dashboard.KEY);
-
     /** the mapper used to write JSON results */
     public static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -130,23 +126,15 @@ public class Server extends SlingAllMethodsServlet implements Manager {
         };
 
         /**
-         * Whether requests without authentication may use the tools, limited to reading with the
-         * repository browser and the dashboard.
-         *
-         * @return whether anonymous access is allowed
-         */
-        @AttributeDefinition(name = "Anonymous Allowed",
-                description = "read-only access to browser and dashboard without authentication")
-        boolean anonymousAllowed() default false;
-
-        /**
-         * Provides the restrictions of features to users and groups, see {@link AccessRules}.
+         * Provides the restrictions of features to users and groups, see {@link AccessRules}. An
+         * anonymous user has access only where a rule grants it, and may only read.
          *
          * @return the {@code key=principal,...} entries
          */
         @AttributeDefinition(name = "Access Rules",
                 description = "'key=principal,...' e.g. 'tools=developers', 'packages=admin', "
-                        + "'browser/query=admin', 'browser/action/activate=publishers'")
+                        + "'browser/query=admin', 'browser/action/activate=publishers'; anonymous "
+                        + "users need a rule naming them ('anonymous' or 'everyone')")
         String[] accessRules() default {};
 
         /**
@@ -277,13 +265,9 @@ public class Server extends SlingAllMethodsServlet implements Manager {
 
     @Override
     public boolean isPermitted(@NotNull final SlingHttpServletRequest request, @NotNull final String key) {
-        if (AccessRules.isAnonymous(request)) {
-            final String plugin = StringUtils.substringBefore(key, "/");
-            if (!config.anonymousAllowed() || !ANONYMOUS_PLUGINS.contains(plugin)) {
-                return false;
-            }
-        }
-        return accessRules.permits(key, () -> AccessRules.principalsOf(request));
+        return AccessRules.isAnonymous(request)
+                ? accessRules.grants(key, () -> AccessRules.principalsOf(request))
+                : accessRules.permits(key, () -> AccessRules.principalsOf(request));
     }
 
     @Override

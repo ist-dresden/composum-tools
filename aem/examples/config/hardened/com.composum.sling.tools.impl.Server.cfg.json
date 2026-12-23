@@ -1,5 +1,4 @@
 {
-  "anonymousAllowed": false,
   "accessRules": [
     "tools=administrators,admin",
     "browser/action/activate=administrators,admin",
