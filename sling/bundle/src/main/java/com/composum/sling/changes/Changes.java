@@ -1,6 +1,7 @@
 package com.composum.sling.changes;
 
 import com.composum.sling.tools.AbstractToolsPlugin;
+import com.composum.sling.tools.AccessRules;
 import com.composum.sling.tools.Manager;
 import com.composum.sling.tools.PlatformConfig;
 import com.composum.sling.tools.ReferencesService;
@@ -230,7 +231,8 @@ public class Changes extends AbstractToolsPlugin implements ChangesService {
 
     @Override
     public boolean isPermitted(@NotNull final SlingHttpServletRequest request) {
-        return manager.isPermitted(request, key());
+        // editing is never available to an anonymous user, who may only read
+        return !AccessRules.isAnonymous(request) && manager.isPermitted(request, key());
     }
 
     @Override

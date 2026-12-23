@@ -283,12 +283,11 @@ of the Create/Delete/Move/Change-Property dialogs shown at all.
 ### Access control
 
 Without any configuration the tools are available to **every authenticated user**, limited by
-that user's JCR ACLs, and **not to anonymous requests** (they get a `404`). Both are configured on
-`com.composum.sling.tools.impl.Server`:
+that user's JCR ACLs, and **not to anonymous requests** (they get a `404`). Both are changed with
+one setting, `accessRules` of `com.composum.sling.tools.impl.Server`:
 
 ```json
 {
-  "anonymousAllowed": false,
   "accessRules": [
     "tools=administrators,admin,developers",
     "packages=administrators,admin",
@@ -322,14 +321,26 @@ memberships; verify them with a non-admin user.
 
 #### Anonymous access
 
-`anonymousAllowed: true` opens the Browser and the Dashboard to anonymous requests, strictly
-read-only (`GET` only); all other pages and the editing and replication features stay closed. The
-access rules apply to anonymous requests too: a restricted level has to list `anonymous` (or
-`everyone`).
+`anonymous` is a principal like any other, with one difference: without a matching rule only
+authenticated users have access. An anonymous request is served only if at least one rule applies
+to the feature and all applicable rules name `anonymous` or `everyone` (which includes it). It can
+only read (`GET`); editing and replication stay closed whatever the rules say.
+
+```json
+"accessRules": [
+  "tools=everyone",
+  "packages=administrators,admin"
+]
+```
+
+This opens the Browser and the Dashboard with all its tiles to everybody and keeps the Package
+Manager closed for anonymous users. Note that `tools=everyone` also opens User Manager and Console
+where they are activated, and the Console output is not filtered by ACLs: exclude them with a rule
+of their own. Check what your widgets show before you open them.
 
 This is the only way to use the tools on an AEMaaCS Publish instance, where there is no login.
-Enable it per environment (e.g. `config.publish.dev`), and note that the dispatcher has to let the
-servlet path through, too.
+Configure it per environment (e.g. `config.publish.dev`), and note that the dispatcher has to let
+the servlet path through, too.
 
 "Authenticated" is not "trusted": on a Publish instance with customer logins every customer could
 open the Browser, if the dispatcher lets the path through. Restrict `tools` there.

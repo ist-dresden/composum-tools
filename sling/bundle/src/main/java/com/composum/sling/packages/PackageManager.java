@@ -6,6 +6,7 @@ import com.composum.sling.packages.jcr.JcrPackageTree;
 import com.composum.sling.packages.registry.RegistryOperations;
 import com.composum.sling.packages.registry.RegistryTree;
 import com.composum.sling.tools.AbstractToolsPlugin;
+import com.composum.sling.tools.AccessRules;
 import com.composum.sling.tools.Manager;
 import com.composum.sling.tools.Result;
 import com.composum.sling.tools.ToolsPlugin;
@@ -380,7 +381,8 @@ public class PackageManager extends AbstractToolsPlugin {
      * @return {@code true} if mutating operations are allowed
      */
     protected boolean writeEnabled(@NotNull final SlingHttpServletRequest request) {
-        return config.writeEnabled() && isPrincipal(request, config.writePrincipals());
+        return config.writeEnabled() && !AccessRules.isAnonymous(request)
+                && isPrincipal(request, config.writePrincipals());
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.composum.sling.usermgr;
 
 import com.composum.sling.tools.AbstractToolsPlugin;
+import com.composum.sling.tools.AccessRules;
 import com.composum.sling.tools.Manager;
 import com.composum.sling.tools.Result;
 import com.composum.sling.tools.ToolsPlugin;
@@ -239,7 +240,8 @@ public class UserManager extends AbstractToolsPlugin {
      * @return 'true' if mutating operations are allowed for the request's user
      */
     protected boolean writeEnabled(@NotNull final SlingHttpServletRequest request) {
-        return config.writeEnabled() && isPrincipal(request, config.writePrincipals());
+        return config.writeEnabled() && !AccessRules.isAnonymous(request)
+                && isPrincipal(request, config.writePrincipals());
     }
 
     /**
