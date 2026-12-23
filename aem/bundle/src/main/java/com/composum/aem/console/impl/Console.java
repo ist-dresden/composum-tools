@@ -186,11 +186,27 @@ public class Console extends AbstractToolsPlugin {
     @Override
     public @NotNull List<Widget> widgets() {
         List<Widget> widgets = new ArrayList<>();
+        final SlingHttpServletRequest request = Manager.CURRENT_REQUEST.get();
         for (ConsoleProxy proxy : proxies.list()) {
+            if (request != null && !isPermitted(request, proxy)) {
+                continue;
+            }
             final String key = proxy.key();
             widgets.add(new Page(key, proxy.label(), proxy.rank(), () -> proxyLink(proxy), widgets.isEmpty()));
         }
         return widgets;
+    }
+
+    /**
+     * Checks the access rules for a proxy.
+     *
+     * @param request the current request
+     * @param proxy   the proxy
+     * @return whether the request's user may use the proxy
+     */
+    protected boolean isPermitted(@NotNull final SlingHttpServletRequest request,
+                                  @NotNull final ConsoleProxy proxy) {
+        return manager.isPermitted(request, key() + "/" + proxy.key());
     }
 
     /**
@@ -243,7 +259,7 @@ public class Console extends AbstractToolsPlugin {
             default: {
                 // content of the specified proxy
                 final ConsoleProxy proxy = proxies.get(key);
-                if (proxy != null) {
+                if (proxy != null && isPermitted(request, proxy)) {
                     result = proxy.process(request, response, selectors);
                 }
             }
@@ -266,7 +282,7 @@ public class Console extends AbstractToolsPlugin {
                                           @NotNull List<String> selectors) {
         Result<?> result = new Result<>(HttpServletResponse.SC_BAD_REQUEST);
         final ConsoleProxy proxy = proxies.get(Manager.consume(selectors));
-        if (proxy != null) {
+        if (proxy != null && isPermitted(request, proxy)) {
             result = proxy.process(request, response, selectors);
         }
         return result;

@@ -4,8 +4,10 @@ import com.composum.sling.browser.tool.Favorites;
 import com.composum.sling.browser.tool.Query;
 import com.composum.sling.changes.ChangesService;
 import com.composum.sling.tools.AbstractToolsPlugin;
+import com.composum.sling.tools.AccessRules;
 import com.composum.sling.tools.Common;
 import com.composum.sling.tools.Manager;
+import com.composum.sling.tools.Plugin;
 import com.composum.sling.tools.PluginSet;
 import com.composum.sling.tools.ReferencesService;
 import com.composum.sling.tools.Result;
@@ -16,6 +18,8 @@ import com.composum.sling.tools.template.Template;
 import com.composum.sling.tools.template.TemplateBuilder;
 import com.composum.sling.tools.template.TemplateContext;
 import com.composum.sling.tools.template.TemplateContext.Values;
+import java.util.LinkedHashMap;
+import java.util.stream.Collectors;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.api.resource.Resource;
@@ -458,7 +462,9 @@ public class Browser extends AbstractToolsPlugin {
     public @NotNull Result<?> process(@NotNull final SlingHttpServletRequest request,
                                       @NotNull final SlingHttpServletResponse response,
                                       @NotNull List<String> selectors) {
-        return "GET".equals(request.getMethod())
+        // POST only for actions which change something, everything else is read by GET
+        return "GET".equals(request.getMethod()) || ("POST".equals(request.getMethod())
+                && !selectors.isEmpty() && "action".equals(selectors.get(0)))
                 ? processGet(request, response, selectors)
                 : new Result<>(HttpServletResponse.SC_BAD_REQUEST);
     }
@@ -531,7 +537,7 @@ public class Browser extends AbstractToolsPlugin {
                 // actions rendering for the current resource
                 if (actions != null) {
                     final Reader content = templateReader(getTemplate(new TemplateContext(new Values()
-                            .with("browser.actions", (Supplier<?>) () -> actions != null ? actions.set(request).values() : null)
+                            .with("browser.actions", (Supplier<?>) () -> permittedActions(request).values())
                     ), "actions"));
                     if (content != null) {
                         result = new Result<>(content, HTML_TYPE);
@@ -542,11 +548,12 @@ public class Browser extends AbstractToolsPlugin {
             case "action": {
                 // action handler for such action implementations
                 if (targetResource != null) {
-                    final Actions.Action action = actions != null
-                            ? actions.set(request).get(Manager.consume(selectors, ""))
-                            : null;
+                    final Actions.Action action = permittedActions(request).get(Manager.consume(selectors, ""));
                     if (action != null) {
-                        result = action.process(request, response, selectors);
+                        final String method = action.method();
+                        result = method != null && !method.equalsIgnoreCase(request.getMethod())
+                                ? new Result<>(HttpServletResponse.SC_METHOD_NOT_ALLOWED)
+                                : action.process(request, response, selectors);
                     }
                 }
             }
@@ -559,7 +566,7 @@ public class Browser extends AbstractToolsPlugin {
             case "tool": {
                 // content of the referenced tool
                 final Tool tool = tools().get(Manager.consume(selectors));
-                if (tool != null) {
+                if (tool != null && isPermitted(request, tool)) {
                     result = tool.process(request, response, selectors);
                 }
             }
@@ -567,7 +574,7 @@ public class Browser extends AbstractToolsPlugin {
             case "view": {
                 // content of the referenced browser view
                 final View view = views().get(Manager.consume(selectors));
-                if (view != null) {
+                if (view != null && isPermitted(request, view)) {
                     result = view.process(request, response, selectors);
                 }
             }
@@ -580,7 +587,9 @@ public class Browser extends AbstractToolsPlugin {
                         .filter(r -> manager.isAllowedResource(r))
                         .map(this::resourceProperties).orElse(null);
                 // the content of the browser page (tree + view set)
-                final int pendingCount = changesService != null ? changesService.pendingCount(request) : 0;
+                final ChangesService changes = Optional.ofNullable(changesService)
+                        .filter(service -> service.isPermitted(request)).orElse(null);
+                final int pendingCount = changes != null ? changes.pendingCount(request) : 0;
                 final Values values = new Values()
                         .with("target.path", targetPath)
                         .with("target.properties", properties != null ? new Values()
@@ -595,10 +604,10 @@ public class Browser extends AbstractToolsPlugin {
                         // so a page reload still shows the correct badge state for a ChangeSession
                         // that outlives the reload
                         .with("browser.writeEnabled", writeEnabled(request))
-                        .with("changes.available", changesService != null)
-                        .with("changes.pendingUri", changesService != null ? changesService.pendingUri() : null)
-                        .with("changes.style", changesService != null ? changesService.styleResource() : null)
-                        .with("changes.script", changesService != null ? changesService.scriptResource() : null)
+                        .with("changes.available", changes != null)
+                        .with("changes.pendingUri", changes != null ? changes.pendingUri() : null)
+                        .with("changes.style", changes != null ? changes.styleResource() : null)
+                        .with("changes.script", changes != null ? changes.scriptResource() : null)
                         .with("changes.pending", pendingCount)
                         .with("changes.pendingVisible", pendingCount > 0);
                 Optional.ofNullable(actions).ifPresent(actions -> {
@@ -611,6 +620,56 @@ public class Browser extends AbstractToolsPlugin {
             }
             break;
         }
+        return result;
+    }
+
+    /**
+     * Checks the access rules for a tool or view.
+     *
+     * @param request the current request
+     * @param plugin  the tool or view
+     * @return whether the request's user may use it
+     */
+    protected boolean isPermitted(@NotNull final SlingHttpServletRequest request, @NotNull final Plugin plugin) {
+        return manager.isPermitted(request, key() + "/" + plugin.key());
+    }
+
+    /**
+     * Reduces tools or views to those available for the user of the current request.
+     *
+     * @param <T>     the plugin type
+     * @param plugins the registered plugins
+     * @return the permitted plugins, none outside of a request
+     */
+    protected <T extends Plugin> @NotNull List<T> permitted(@NotNull final Collection<T> plugins) {
+        final SlingHttpServletRequest request = Manager.CURRENT_REQUEST.get();
+        return plugins.stream()
+                .filter(plugin -> request != null && isPermitted(request, plugin))
+                .collect(Collectors.toList());
+    }
+
+    private boolean isToolAvailable(@NotNull final String toolKey) {
+        final Tool tool = tools().get(toolKey);
+        return tool != null && !permitted(List.of(tool)).isEmpty();
+    }
+
+    /**
+     * The actions for the request's target which the user is permitted to use; an anonymous user
+     * gets none which change anything.
+     *
+     * @param request the current request
+     * @return the permitted actions by key
+     */
+    protected @NotNull Map<String, Actions.Action> permittedActions(@NotNull final SlingHttpServletRequest request) {
+        final Actions available = actions;
+        if (available == null) {
+            return Map.of();
+        }
+        final Map<String, Actions.Action> result = new LinkedHashMap<>(available.set(request));
+        final boolean anonymous = AccessRules.isAnonymous(request);
+        result.entrySet().removeIf(entry -> !manager.isPermitted(request, key() + "/action/" + entry.getKey())
+                || anonymous && entry.getValue().method() != null
+                && !"GET".equalsIgnoreCase(entry.getValue().method()));
         return result;
     }
 
@@ -629,13 +688,13 @@ public class Browser extends AbstractToolsPlugin {
                                     .with("tabView", manager.serverPath() + ".browser.view.#id#.html")
                                     .with("tabForm", manager.serverPath() + ".browser.view.#id#.form.html")
                                     .with("dialog", changesService != null ? changesService.dialogUri() : null)
-                                    .with("tools", (Supplier<?>) () -> valuesOf(tools().list()))
-                                    .with("views", (Supplier<?>) () -> valuesOf(views().list()))
+                                    .with("tools", (Supplier<?>) () -> valuesOf(permitted(tools().list())))
+                                    .with("views", (Supplier<?>) () -> valuesOf(permitted(views().list())))
                                     .with("styles", (Supplier<?>) this::styles)
                                     .with("scripts", (Supplier<?>) this::scripts))
                             .with("options", new Values()
-                                    .with("favorites", tools().get(Favorites.KEY) != null)
-                                    .with("query", tools().get(Query.KEY) != null))
+                                    .with("favorites", isToolAvailable(Favorites.KEY))
+                                    .with("query", isToolAvailable(Query.KEY)))
                             .with("html.cssClasses", (Supplier<?>) () -> getHtmlCssClasses("browser-page"))
                             .with(toolsValues())
                             .with("tools.navbar.center", "/sling/browser/navbar/center.html")

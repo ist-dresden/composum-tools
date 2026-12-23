@@ -266,6 +266,9 @@ public class Dashboard extends AbstractToolsPlugin {
                                  @NotNull List<String> selectors) {
         final List<Values> tiles = new ArrayList<>();
         for (final ToolsPlugin plugin : manager.plugins().list()) {
+            if (!manager.isPermitted(request, plugin.key())) {
+                continue;
+            }
             for (final Widget widget : plugin.widgets()) {
                 if (widget instanceof Tile) {
                     final Tile tile = (Tile) widget;

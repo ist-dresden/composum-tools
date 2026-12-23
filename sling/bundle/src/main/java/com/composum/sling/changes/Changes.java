@@ -217,7 +217,20 @@ public class Changes extends AbstractToolsPlugin implements ChangesService {
     @Override
     public @NotNull ResourceResolver resolver(@NotNull final SlingHttpServletRequest request) {
         final ChangeSession session = ChangeSession.get(request, false);
-        return session != null ? session.resolver() : request.getResourceResolver();
+        if (session == null) {
+            return request.getResourceResolver();
+        }
+        final ResourceResolver resolver = session.resolver();
+        // show what has been saved by others meanwhile; the pending changes are kept
+        synchronized (session) {
+            resolver.refresh();
+        }
+        return resolver;
+    }
+
+    @Override
+    public boolean isPermitted(@NotNull final SlingHttpServletRequest request) {
+        return manager.isPermitted(request, key());
     }
 
     @Override
@@ -225,7 +238,8 @@ public class Changes extends AbstractToolsPlugin implements ChangesService {
         // the actual principal-membership check is shared with com.composum.sling.packages.PackageManager
         // (see AbstractToolsPlugin#isPrincipal) - each plugin keeps its own independent
         // 'writeEnabled'/'writePrincipals' config, only the mechanics of checking are common
-        return config.writeEnabled() && isPrincipal(request, config.writePrincipals());
+        return config.writeEnabled() && isPermitted(request)
+                && isPrincipal(request, config.writePrincipals());
     }
 
     @Override

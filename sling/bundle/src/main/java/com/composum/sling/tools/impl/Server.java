@@ -1,6 +1,8 @@
 package com.composum.sling.tools.impl;
 
 import com.composum.sling.browser.Browser;
+import com.composum.sling.dashboard.impl.Dashboard;
+import com.composum.sling.tools.AccessRules;
 import com.composum.sling.tools.Common;
 import com.composum.sling.tools.Manager;
 import com.composum.sling.tools.PlatformConfig;
@@ -50,6 +52,7 @@ import static com.composum.sling.tools.Common.JSON_TYPE;
 import static com.composum.sling.tools.Common.NT_FOLDER;
 import static com.composum.sling.tools.Common.SLING_FOLDER;
 import static javax.servlet.http.HttpServletResponse.SC_BAD_REQUEST;
+import static javax.servlet.http.HttpServletResponse.SC_FORBIDDEN;
 import static javax.servlet.http.HttpServletResponse.SC_NOT_FOUND;
 
 /**
@@ -65,6 +68,9 @@ public class Server extends SlingAllMethodsServlet implements Manager {
 
     /** the default URI of the login page */
     public static final String DEFAULT_LOGIN_URI = "/system/sling/form/login.html";
+
+    /** the only plugins an anonymous user can use (if allowed at all) */
+    private static final Set<String> ANONYMOUS_PLUGINS = Set.of(Browser.KEY, Dashboard.KEY);
 
     /** the mapper used to write JSON results */
     public static final ObjectMapper MAPPER = new ObjectMapper();
@@ -122,6 +128,26 @@ public class Server extends SlingAllMethodsServlet implements Manager {
                 ".*/rep:[^/]+/.*",
                 "^(/.*)?/api(/.*)?$"
         };
+
+        /**
+         * Whether requests without authentication may use the tools, limited to reading with the
+         * repository browser and the dashboard.
+         *
+         * @return whether anonymous access is allowed
+         */
+        @AttributeDefinition(name = "Anonymous Allowed",
+                description = "read-only access to browser and dashboard without authentication")
+        boolean anonymousAllowed() default false;
+
+        /**
+         * Provides the restrictions of features to users and groups, see {@link AccessRules}.
+         *
+         * @return the {@code key=principal,...} entries
+         */
+        @AttributeDefinition(name = "Access Rules",
+                description = "'key=principal,...' e.g. 'tools=developers', 'packages=admin', "
+                        + "'browser/query=admin', 'browser/action/activate=publishers'")
+        String[] accessRules() default {};
 
         /**
          * Provides the node types with sortable children.
@@ -191,6 +217,8 @@ public class Server extends SlingAllMethodsServlet implements Manager {
     protected BundleContext bundleContext;
     /** the active configuration */
     protected Config config;
+    /** the configured restrictions to users and groups */
+    protected AccessRules accessRules;
 
     /** the patterns of the allowed property names */
     protected List<Pattern> allowedPropertyPatterns;
@@ -235,6 +263,7 @@ public class Server extends SlingAllMethodsServlet implements Manager {
     protected void activate(final BundleContext bundleContext, final Config config) {
         this.bundleContext = bundleContext;
         this.config = config;
+        accessRules = new AccessRules(config.accessRules());
         allowedPropertyPatterns = Common.patternList(config.allowedPropertyPatterns());
         disabledPropertyPatterns = Common.patternList(config.disabledPropertyPatterns());
         allowedPathPatterns = Common.patternList(config.allowedPathPatterns());
@@ -244,6 +273,17 @@ public class Server extends SlingAllMethodsServlet implements Manager {
         systemClientlibs = Common.listOf(config.systemClientlibs());
         loginUri = Optional.ofNullable(config.loginUri()).orElse(DEFAULT_LOGIN_URI);
         serverPath = Common.listOf(config.sling_servlet_paths()).get(0);
+    }
+
+    @Override
+    public boolean isPermitted(@NotNull final SlingHttpServletRequest request, @NotNull final String key) {
+        if (AccessRules.isAnonymous(request)) {
+            final String plugin = StringUtils.substringBefore(key, "/");
+            if (!config.anonymousAllowed() || !ANONYMOUS_PLUGINS.contains(plugin)) {
+                return false;
+            }
+        }
+        return accessRules.permits(key, () -> AccessRules.principalsOf(request));
     }
 
     @Override
@@ -268,7 +308,11 @@ public class Server extends SlingAllMethodsServlet implements Manager {
     @Override
     public @NotNull List<Page> getToolsPages() {
         final List<Page> pages = new ArrayList<>();
+        final SlingHttpServletRequest request = CURRENT_REQUEST.get();
         for (ToolsPlugin plugin : plugins().list()) {
+            if (request != null && !isPermitted(request, plugin.key())) {
+                continue;
+            }
             for (Widget widget : plugin.widgets()) {
                 if (widget instanceof Page) {
                     pages.add((Page) widget);
@@ -357,8 +401,19 @@ public class Server extends SlingAllMethodsServlet implements Manager {
             }
             final RequestPathInfo pathInfo = request.getRequestPathInfo();
             final List<String> selectors = Common.listOf(pathInfo.getSelectors());
-            final ToolsPlugin plugin = plugins().get(Manager.consume(selectors, Browser.KEY));
+            final String pluginKey = Manager.consume(selectors, Browser.KEY);
+            final ToolsPlugin plugin = plugins().get(pluginKey);
             if (plugin != null) {
+                if (!isPermitted(request, pluginKey)) {
+                    response.sendError(SC_NOT_FOUND);
+                    return;
+                }
+                // anonymous access is strictly read-only, whatever a plugin would accept
+                if (AccessRules.isAnonymous(request)
+                        && !"GET".equals(request.getMethod()) && !"HEAD".equals(request.getMethod())) {
+                    response.sendError(SC_FORBIDDEN);
+                    return;
+                }
                 Result<?> result = plugin.process(request, response, selectors);
                 final Object data = result.getData();
                 response.setStatus(result.getStatusCode());

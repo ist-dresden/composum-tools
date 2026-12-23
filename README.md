@@ -5,8 +5,9 @@
 A lightweight, dependency-minimal framework for building a customizable set of maintenance and
 development tools for an Apache Sling or AEM (incl. AEM as a Cloud Service) instance — a JCR
 resource browser, a Felix Web Console proxy, and a tile-based dashboard to arrange them on.
+Changes per version are listed in the [release notes](release-notes.md).
 
-![Browser screenshot placeholder](docs/images/browser.png)
+![Browser screenshot](docs/images/browser.png)
 *JCR browser with properties view and query tool*
 
 ## Background
@@ -68,11 +69,18 @@ selected resource.
 - **CA Config** — shows resolved Sling Context-Aware Configuration values for the selected
   resource, restricted to a configurable set of configuration types.
 
-**Actions**: *View* (open in a new tab) everywhere; on AEM author instances additionally *Edit*
-(page/Content-Fragment editor, or the asset details view for a plain binary asset), *Manage*
-(Assets/Sites/Experience-Fragments console, whichever applies to the selected resource) and
-*Activate*/*Deactivate* (replication — a folder or page activates its whole subtree, an asset or
-page-content resource activates only itself).
+**Actions**: *View* (open in a new tab) everywhere; on AEM author instances additionally:
+
+- *Edit* — the page or Content Fragment editor, or the asset details view for a plain binary asset.
+- *Manage* — the Assets, Sites or Experience Fragments console, whichever applies to the selected
+  resource.
+- *Properties* — the edit dialog of the selected component instance, opened on its own, otherwise
+  the page properties of the containing page. The dialog saves directly to the repository, not
+  into the pending changes (see below); the Browser reloads its views afterwards.
+- *Activate*/*Deactivate* — replication; a folder or page activates its whole subtree, an asset or
+  page content resource only itself.
+
+Which actions a user sees can be restricted, see [Access control](#access-control).
 
 **Editing (Changes)** — an optional, CRXDE-like staged editing capability layered onto the
 Browser (module `com.composum.sling.changes`, its own opt-in component — see
@@ -85,10 +93,16 @@ shows the pending count, and a **Commit All**/**Revert All** dialog applies or d
 batch at once, the same mental model as CRXDE Lite's pending-changes tray. `Browser` binds this
 capability optionally and falls back to read-only browsing if it is not activated.
 
+A pasted node is a new node, not a clone: it gets its own identity, carries no replication status
+and no access control or CUG policies of its source. The tree and the **Properties**, **JSON** and
+**XML** views show your pending changes; **Display**, **CA Config** and **Query** show the saved
+state until you commit.
+
 ### Dashboard
 
-A single overview page (`Page`/`Tile` widgets) listing all enabled tools as tiles, each linking
-to its detail page. Every module below contributes its own widget automatically once enabled.
+A single overview page (`Page`/`Tile` widgets) listing all enabled tools which the current user
+may use as tiles, each linking to its detail page. Every module below contributes its own widget
+automatically once enabled.
 **Requires an OSGi configuration to activate** — see
 [Activation: opt-in by design](#activation-opt-in-by-design) below.
 
@@ -174,7 +188,9 @@ Embeds selected read-only [Felix Web Console](https://felix.apache.org/documenta
 plugins (Requests, JCR Resolver, Servlet Resolver) inside the tools UI, rewriting their internal
 resource/content links so they work without direct access to `/system/console` — useful on
 AEMaaCS, where that console is not reachable. **Requires an OSGi configuration to activate** —
-see [Activation: opt-in by design](#activation-opt-in-by-design) below.
+see [Activation: opt-in by design](#activation-opt-in-by-design) below. The console output is not
+filtered by JCR ACLs; restrict who may see it with a `console` rule, see
+[Access control](#access-control).
 
 ## Getting started
 
@@ -186,8 +202,8 @@ tools/
 │   ├── bundle/    the core framework + Dashboard + Browser + Changes (works on plain Sling and on AEM)
 │   └── package/    a content package wrapping the sling/bundle, for package-manager based installs
 └── aem/
-    ├── bundle/    AEM-specific extensions (author-only Edit/Manage/Activate actions, Felix
-    │              Console proxy, AEM-aware Display view and platform config) — depends on sling/bundle
+    ├── bundle/    AEM-specific extensions (author-only AEM actions, Felix Console proxy,
+    │              AEM-aware Display view and platform config) — depends on sling/bundle
     └── package/    a content package wrapping the aem/bundle
 ```
 
@@ -221,7 +237,8 @@ Publishing a release to Maven Central uses the `deploy-central` profile (see `po
 
 ### Usage
 
-Once the bundle(s) are active, open (default servlet path `/apps/cpm/tools`, configurable):
+Once the bundle(s) are active, log in and open (default servlet path `/apps/cpm/tools`,
+configurable):
 
 | URL | Page |
 |---|---|
@@ -242,7 +259,8 @@ OSGi configuration mechanism.
 
 **`Browser` is the only top-level page that activates on its own**, with no OSGi configuration
 present at all — it is the part of the toolset that is virtually always wanted, so there is
-deliberately no extra step between deploying the bundle and being able to use it.
+deliberately no extra step between deploying the bundle and being able to use it (for logged-in
+users, see [Access control](#access-control)).
 
 **Every other top-level page — `Dashboard`, `PackageManager`, `UserManager`, and `Console` (AEM
 only) — requires an explicit OSGi configuration to activate**
@@ -261,6 +279,68 @@ opt-in pattern, even though it is not a top-level page itself — without a conf
 `com.composum.sling.changes.Changes`, the component simply never activates, `Browser`'s optional
 reference to it stays unbound, and the Browser falls back to plain read-only browsing with none
 of the Create/Delete/Move/Change-Property dialogs shown at all.
+
+### Access control
+
+Without any configuration the tools are available to **every authenticated user**, limited by
+that user's JCR ACLs, and **not to anonymous requests** (they get a `404`). Both are configured on
+`com.composum.sling.tools.impl.Server`:
+
+```json
+{
+  "anonymousAllowed": false,
+  "accessRules": [
+    "tools=administrators,admin,developers",
+    "packages=administrators,admin",
+    "browser/query=administrators,admin",
+    "browser/action/activate=administrators,admin,publishers",
+    "browser/action/deactivate=administrators,admin,publishers"
+  ]
+}
+```
+
+#### Access rules
+
+`accessRules` entries have the form `key=principal,principal` with user or group ids. A feature
+is available only if the rules of `tools`, of every parent and of its own key match; a level
+without a rule restricts nothing, a rule without principals (`packages=`) blocks everybody.
+Features a user may not use are not shown.
+
+| Key | Restricts |
+|---|---|
+| `tools` | everything |
+| `browser`, `dashboard`, `packages`, `users`, `console` | the page of that name |
+| `changes` | the editing capability of the Browser |
+| `settings` | the settings tile of the Dashboard |
+| `browser/<key>` | a browser tool or view: `favorites`, `query`, `properties`, `display`, `json`, `xml`, `cac` |
+| `browser/action`, `browser/action/<key>` | all actions, or one of `view`, `edit`, `manage`, `properties`, `activate`, `deactivate` |
+| `console/<key>` | a console view: `requests`, `resolver`, `servlets` |
+
+The `writePrincipals` of `Changes`, `PackageManager` and `UserManager` apply in addition, to
+narrow down who may modify. Group rules need the user's session to be able to read the group
+memberships; verify them with a non-admin user.
+
+#### Anonymous access
+
+`anonymousAllowed: true` opens the Browser and the Dashboard to anonymous requests, strictly
+read-only (`GET` only); all other pages and the editing and replication features stay closed. The
+access rules apply to anonymous requests too: a restricted level has to list `anonymous` (or
+`everyone`).
+
+This is the only way to use the tools on an AEMaaCS Publish instance, where there is no login.
+Enable it per environment (e.g. `config.publish.dev`), and note that the dispatcher has to let the
+servlet path through, too.
+
+"Authenticated" is not "trusted": on a Publish instance with customer logins every customer could
+open the Browser, if the dispatcher lets the path through. Restrict `tools` there.
+
+#### AEM specifics
+
+*Activate*/*Deactivate* are `POST` requests and need AEM's CSRF client libraries, see
+`systemClientlibs` in the [example configuration](aem/examples/config). A stricter starting point
+is [`aem/examples/config/hardened`](aem/examples/config/hardened).
+
+### Common settings
 
 The most commonly adjusted settings, once a component is active:
 
@@ -289,6 +369,8 @@ The most commonly adjusted settings, once a component is active:
   above (a runtime pause plus an optional user/group allow-list), applied to
   create/delete/enable/disable/password/profile/group-membership operations; actual enforcement
   otherwise relies entirely on the JCR session's own ACLs.
+
+### Extending
 
 For extension beyond configuration — a new tool, view, action set or console proxy — implement
 the relevant small interface (`Tool`, `View`, `Actions`, `ConsoleProxy`) as its own OSGi

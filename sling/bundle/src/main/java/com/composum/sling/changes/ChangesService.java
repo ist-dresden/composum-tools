@@ -45,6 +45,15 @@ public interface ChangesService {
     boolean writeEnabled(@NotNull SlingHttpServletRequest request);
 
     /**
+     * Whether the change features are available for the request's user at all, according to the
+     * access rules of the tools.
+     *
+     * @param request the current request
+     * @return whether the user may use this service
+     */
+    boolean isPermitted(@NotNull SlingHttpServletRequest request);
+
+    /**
      * The base URL for this service's on-demand dialog fragments (append '&lt;name&gt;.html' plus
      * the target path) - see the shared {@code CPM.Dialog} client framework.
      *

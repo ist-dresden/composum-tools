@@ -7,10 +7,8 @@ import com.composum.sling.tools.template.TemplateContext;
 import com.composum.sling.tools.template.TemplateContext.Values;
 import com.composum.sling.tools.template.TemplateReader;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import java.util.Collections;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.jackrabbit.api.security.user.Authorizable;
-import org.apache.jackrabbit.api.security.user.Group;
-import org.apache.jackrabbit.api.security.user.UserManager;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.api.resource.Resource;
@@ -20,7 +18,6 @@ import org.apache.sling.xss.XSSAPI;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import javax.jcr.RepositoryException;
 import javax.lang.model.type.PrimitiveType;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -182,29 +179,7 @@ public abstract class AbstractToolsPlugin implements ToolsPlugin, TemplateBuilde
         if (principals.length == 0) {
             return true;
         }
-        final Set<String> allowed = Set.of(principals);
-        final UserManager userManager = request.getResourceResolver().adaptTo(UserManager.class);
-        if (userManager == null) {
-            return false;
-        }
-        try {
-            final Authorizable current = userManager.getAuthorizable(request.getResourceResolver().getUserID());
-            if (current == null) {
-                return false;
-            }
-            if (allowed.contains(current.getID())) {
-                return true;
-            }
-            final Iterator<Group> groups = current.memberOf();
-            while (groups.hasNext()) {
-                if (allowed.contains(groups.next().getID())) {
-                    return true;
-                }
-            }
-        } catch (RepositoryException ex) {
-            return false;
-        }
-        return false;
+        return !Collections.disjoint(AccessRules.principalsOf(request), Arrays.asList(principals));
     }
 
     /**

@@ -112,6 +112,15 @@ class History {
 
 (window.CPM = window.CPM || {}).history = new History();
 
+// AEM rejects a POST with an expired CSRF token; its own refresh timer is not reliable while a tab
+// is in the background or the machine sleeps, so get a new one when needed (no-op without AEM)
+CPM.freshCsrfToken = () => Promise.resolve(window.Granite && Granite.csrf ? Granite.csrf.refreshToken() : null);
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+        CPM.freshCsrfToken();
+    }
+});
+
 class Widgets {
 
     constructor() {

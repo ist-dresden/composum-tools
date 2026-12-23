@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Component Dialog</title>
+    <style>
+        html, body, iframe { margin: 0; padding: 0; width: 100%; height: 100%; border: 0; overflow: hidden; }
+    </style>
+</head>
+<body>
+<iframe src="${dialog}" title="Component Dialog"></iframe>
+<script>
+    // AEM renders a component dialog closed and leaves opening it to the page editor: this page is
+    // the minimal stand-in for the editor
+    (function () {
+        const frame = document.querySelector('iframe');
+        let opened = false;
+        const leave = (changed) => {
+            if (changed) { // let the browser tool reload what it shows
+                new BroadcastChannel('composum-tools').postMessage('resource:changed');
+            }
+            window.close();
+            document.body.textContent = 'You can close this tab.'; // if the browser refused to close
+        };
+        frame.addEventListener('load', () => {
+            const win = frame.contentWindow;
+            const doc = win.document;
+            if (!doc.documentElement.classList.contains('cq-dialog-page')) {
+                if (opened) { // the dialog has been left, e.g. for the page editor after saving
+                    leave(true);
+                }
+                return;
+            }
+            const dialog = doc.querySelector('coral-dialog');
+            doc.addEventListener('click', (event) => {
+                if (event.target.closest('.cq-dialog-cancel')) { // would open the page editor
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    leave(false);
+                }
+            }, true);
+            win.Granite.$(doc).on('foundation-form-submitted', (event, success) => {
+                if (success) {
+                    leave(true);
+                }
+            });
+            win.Coral.commons.ready(dialog, () => {
+                dialog.open = true;
+                opened = true;
+            });
+        });
+    }());
+</script>
+</body>
+</html>

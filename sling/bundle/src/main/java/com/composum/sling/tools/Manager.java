@@ -31,6 +31,16 @@ public interface Manager {
     @NotNull PluginSet<ToolsPlugin> plugins();
 
     /**
+     * Checks whether a feature of the tools is available for the user of a request, according to
+     * the anonymous access setting and the configured {@link AccessRules}.
+     *
+     * @param request the current request
+     * @param key     the feature key: a plugin key, optionally followed by '/' separated sub keys
+     * @return whether the feature is permitted
+     */
+    boolean isPermitted(@NotNull SlingHttpServletRequest request, @NotNull String key);
+
+    /**
      * Retrieves an OSGi service.
      *
      * @param service the type of the requested service

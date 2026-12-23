@@ -10,6 +10,8 @@ import com.composum.sling.tools.Common;
  */
 public interface AemCommon extends Common {
 
+    /** name of a component's edit dialog node */
+    String CQ_DIALOG = "cq:dialog";
     /** node type of an AEM page */
     String CQ_PAGE = "cq:Page";
     /** node type of the content node of an AEM page */

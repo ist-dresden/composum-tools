@@ -62,7 +62,7 @@ class BrowserActions extends ViewWidget {
           const key = $action.data('key');
           this.dismissActionResult();
           this.showCurtain();
-          $.ajax({
+          CPM.freshCsrfToken().finally(() => $.ajax({
             type: method,
             url: url,
             success: (result) => {
@@ -71,11 +71,12 @@ class BrowserActions extends ViewWidget {
             },
             error: (jqXHR) => {
               this.hideCurtain();
-              this.showActionResult(key, jqXHR.responseJSON, false);
+              this.showActionResult(key, jqXHR.responseJSON
+                || {error: `The action failed (HTTP ${jqXHR.status}).`}, false);
             },
             async: true,
             cache: false
-          });
+          }));
           return false;
         });
       });
@@ -1023,3 +1024,12 @@ class PropertiesToolbar extends ViewWidget {
 }
 
 CPM.widgets.register(PropertiesToolbar);
+
+// a resource can be changed outside of this page, e.g. by a component dialog opened in a tab of its
+// own, which announces that on this channel: handle it like an own change, so that the tree and the
+// views reload
+new BroadcastChannel('composum-tools').onmessage = (event) => {
+  if (event.data === 'resource:changed') {
+    $(document).trigger('changes:applied', [{}]);
+  }
+};
