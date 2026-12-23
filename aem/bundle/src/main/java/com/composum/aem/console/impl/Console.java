@@ -65,30 +65,40 @@ public class Console extends AbstractToolsPlugin {
     public @interface Config {
 
         /**
+         * The selector key of this plugin.
+         *
          * @return this plugin's selector key
          */
         @AttributeDefinition()
         String key() default Console.KEY;
 
         /**
+         * The navigation label of this plugin.
+         *
          * @return this plugin's navigation label
          */
         @AttributeDefinition()
         String label() default Console.LABEL;
 
         /**
+         * The navigation rank of this plugin.
+         *
          * @return this plugin's navigation rank
          */
         @AttributeDefinition()
         int rank() default Console.RANK;
 
         /**
+         * Whether this plugin is enabled.
+         *
          * @return whether this plugin is enabled
          */
         @AttributeDefinition()
         boolean enabled() default true;
 
         /**
+         * The keys of the console proxies to show.
+         *
          * @return the enabled {@link ConsoleProxy} keys, or empty to enable all implemented and active ones
          */
         @AttributeDefinition()
@@ -122,6 +132,8 @@ public class Console extends AbstractToolsPlugin {
     protected transient List<String> views;
 
     /**
+     * Applies the given configuration and attaches this plugin to the manager.
+     *
      * @param bundleContext the bundle context of this component
      * @param config        the current OSGi configuration
      */
@@ -174,11 +186,27 @@ public class Console extends AbstractToolsPlugin {
     @Override
     public @NotNull List<Widget> widgets() {
         List<Widget> widgets = new ArrayList<>();
+        final SlingHttpServletRequest request = Manager.CURRENT_REQUEST.get();
         for (ConsoleProxy proxy : proxies.list()) {
+            if (request != null && !isPermitted(request, proxy)) {
+                continue;
+            }
             final String key = proxy.key();
             widgets.add(new Page(key, proxy.label(), proxy.rank(), () -> proxyLink(proxy), widgets.isEmpty()));
         }
         return widgets;
+    }
+
+    /**
+     * Checks the access rules for a proxy.
+     *
+     * @param request the current request
+     * @param proxy   the proxy
+     * @return whether the request's user may use the proxy
+     */
+    protected boolean isPermitted(@NotNull final SlingHttpServletRequest request,
+                                  @NotNull final ConsoleProxy proxy) {
+        return manager.isPermitted(request, key() + "/" + proxy.key());
     }
 
     /**
@@ -231,7 +259,7 @@ public class Console extends AbstractToolsPlugin {
             default: {
                 // content of the specified proxy
                 final ConsoleProxy proxy = proxies.get(key);
-                if (proxy != null) {
+                if (proxy != null && isPermitted(request, proxy)) {
                     result = proxy.process(request, response, selectors);
                 }
             }
@@ -254,7 +282,7 @@ public class Console extends AbstractToolsPlugin {
                                           @NotNull List<String> selectors) {
         Result<?> result = new Result<>(HttpServletResponse.SC_BAD_REQUEST);
         final ConsoleProxy proxy = proxies.get(Manager.consume(selectors));
-        if (proxy != null) {
+        if (proxy != null && isPermitted(request, proxy)) {
             result = proxy.process(request, response, selectors);
         }
         return result;

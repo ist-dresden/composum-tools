@@ -7,10 +7,8 @@ import com.composum.sling.tools.template.TemplateContext;
 import com.composum.sling.tools.template.TemplateContext.Values;
 import com.composum.sling.tools.template.TemplateReader;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import java.util.Collections;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.jackrabbit.api.security.user.Authorizable;
-import org.apache.jackrabbit.api.security.user.Group;
-import org.apache.jackrabbit.api.security.user.UserManager;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.api.resource.Resource;
@@ -20,7 +18,6 @@ import org.apache.sling.xss.XSSAPI;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import javax.jcr.RepositoryException;
 import javax.lang.model.type.PrimitiveType;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -59,7 +56,13 @@ public abstract class AbstractToolsPlugin implements ToolsPlugin, TemplateBuilde
     /** The manager this plugin is registered with. */
     public Manager manager;
 
-    /** TODO: for compatibility (probably overridden by projects tools); periodically check for removal */
+    /**
+     * The manager this plugin is registered with.
+     * <p>
+     * TODO: for compatibility (probably overridden by projects tools); periodically check for removal
+     *
+     * @return the manager this plugin is registered with
+     */
     protected @NotNull Manager manager() {
         return manager;
     }
@@ -82,6 +85,7 @@ public abstract class AbstractToolsPlugin implements ToolsPlugin, TemplateBuilde
      *                 segment yet - e.g. "/content/si" suggests siblings of "/content" starting
      *                 with "si", a trailing "/" or a blank string lists all children of that parent)
      * @param limit    the maximum number of suggestions to return
+     * @return the paths of the matching child resources, at most 'limit'
      */
     protected @NotNull List<String> pathSuggestions(@NotNull final ResourceResolver resolver,
                                                      @NotNull final String partial, final int limit) {
@@ -114,6 +118,8 @@ public abstract class AbstractToolsPlugin implements ToolsPlugin, TemplateBuilde
      *                 target resource, or 'null' if the request's path wasn't found/allowed
      * @param path     the originally requested path, used to still name the node in the "not
      *                 found" case so the client can show *something* rather than nothing
+     * @return the response carrying the resource's tree node, or a bare node named after 'path'
+     * with status 404 if there is no resource
      */
     protected @NotNull Result<TreeNode> treeResult(@Nullable final Resource resource, @NotNull final String path) {
         return resource != null
@@ -134,6 +140,7 @@ public abstract class AbstractToolsPlugin implements ToolsPlugin, TemplateBuilde
      *                   {@link PlatformConfig#mixinTypes()})
      * @param partial    the text typed so far (may be blank)
      * @param limit      the maximum number of suggestions to return
+     * @return the candidates starting with 'partial', at most 'limit'
      */
     protected @NotNull List<String> nodeTypeSuggestions(@NotNull final Collection<String> candidates,
                                                           @NotNull final String partial, final int limit) {
@@ -165,35 +172,14 @@ public abstract class AbstractToolsPlugin implements ToolsPlugin, TemplateBuilde
      *
      * @param request    the request whose own user to check
      * @param principals the allowed user/group names, or empty for no restriction
+     * @return whether the request's user is allowed - always 'true' for an empty 'principals'
      */
     protected boolean isPrincipal(@NotNull final SlingHttpServletRequest request,
                                   @NotNull final String[] principals) {
         if (principals.length == 0) {
             return true;
         }
-        final Set<String> allowed = Set.of(principals);
-        final UserManager userManager = request.getResourceResolver().adaptTo(UserManager.class);
-        if (userManager == null) {
-            return false;
-        }
-        try {
-            final Authorizable current = userManager.getAuthorizable(request.getResourceResolver().getUserID());
-            if (current == null) {
-                return false;
-            }
-            if (allowed.contains(current.getID())) {
-                return true;
-            }
-            final Iterator<Group> groups = current.memberOf();
-            while (groups.hasNext()) {
-                if (allowed.contains(groups.next().getID())) {
-                    return true;
-                }
-            }
-        } catch (RepositoryException ex) {
-            return false;
-        }
-        return false;
+        return !Collections.disjoint(AccessRules.principalsOf(request), Arrays.asList(principals));
     }
 
     /**
@@ -204,6 +190,9 @@ public abstract class AbstractToolsPlugin implements ToolsPlugin, TemplateBuilde
      * ({@code com.composum.sling.tools.impl.Server#doIt}) already sets for the duration of every
      * request it handles - 'false' (not "no restriction") if none is set, since that only happens
      * outside of any actual request (there is no user to check against at all in that case).
+     *
+     * @param principals the allowed user/group names, or empty for no restriction
+     * @return whether the current request's user is allowed - always 'true' for an empty 'principals'
      */
     protected boolean isPrincipal(@NotNull final String[] principals) {
         if (principals.length == 0) {

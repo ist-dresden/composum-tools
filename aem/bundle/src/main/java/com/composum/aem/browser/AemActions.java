@@ -8,7 +8,13 @@ import com.composum.sling.tools.PlatformConfig;
 import com.composum.sling.tools.Result;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.StringReader;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import lombok.Getter;
+import org.apache.commons.io.IOUtils;
 import org.apache.sling.api.SlingHttpServletRequest;
 import org.apache.sling.api.SlingHttpServletResponse;
 import org.apache.sling.api.resource.Resource;
@@ -35,6 +41,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
+import static com.composum.aem.AemCommon.CQ_DIALOG;
 import static com.composum.aem.AemCommon.CQ_PAGE;
 import static com.composum.aem.AemCommon.DAM_ASSET;
 import static com.composum.aem.AemCommon.EXT_HTML;
@@ -43,6 +50,7 @@ import static com.composum.aem.AemCommon.JCR_PRIMARY_TYPE;
 import static com.composum.aem.AemCommon.NT_FOLDER;
 import static com.composum.aem.AemCommon.ORDERED_FOLDER;
 import static com.composum.aem.AemCommon.SLING_FOLDER;
+import static com.composum.aem.AemCommon.SLING_RESOURCE_TYPE;
 
 /**
  * AEM-specific extension of {@link DefaultActions}: adds "edit"/"manage"/"activate"/"deactivate"
@@ -86,6 +94,11 @@ public class AemActions extends DefaultActions {
         String[] deepActivationExcludePatterns() default {};
     }
 
+    /** the classpath resource of the page showing a component dialog */
+    private static final String DIALOG_PAGE = "/com/composum/aem/browser/component-dialog.html";
+
+    private static final String DIALOG_PAGE_TYPE = "text/html;charset=utf-8";
+
     /** child resources whose name matches this are skipped during a deep tree activation - JCR system/ACL nodes are not independently replicable resources, and are handled implicitly by their parent's replication */
     public static final Pattern JCR_SYSTEM_NODE = Pattern.compile("^(jcr|rep):.*$");
 
@@ -115,6 +128,8 @@ public class AemActions extends DefaultActions {
     protected Config config;
 
     /**
+     * Applies the given configuration.
+     *
      * @param bundleContext the bundle context of this component
      * @param config        the current OSGi configuration
      */
@@ -130,6 +145,7 @@ public class AemActions extends DefaultActions {
      * The closest {@code cq:Page} ancestor of the given resource.
      *
      * @param resource the resource to start searching from
+     * @param types    the primary node types of the ancestors to look for
      * @return the closest {@code cq:Page} ancestor of the given resource (or the resource itself),
      * or {@code null} if none is found
      */
@@ -205,6 +221,96 @@ public class AemActions extends DefaultActions {
     }
 
     /**
+     * The page properties dialog of the Sites console for the resource's containing page.
+     *
+     * @param target the resource to build a properties link for
+     * @return the URL of the page properties, or {@code null} if the resource is not part of a page
+     */
+    protected @Nullable String propertiesUrl(@Nullable final Resource target) {
+        if (target != null && target.getPath().matches("^/content/(?!dam(/|$)).*")) {
+            final Resource page = containingParent(target, Collections.singletonList(CQ_PAGE));
+            if (page != null) {
+                return "/mnt/overlay/wcm/core/content/sites/properties.html?item="
+                        + URLEncoder.encode(page.getPath(), StandardCharsets.UTF_8)
+                        .replace("+", "%20").replace("%2F", "/");
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The edit dialog of the component instance the resource belongs to, opened standalone. The
+     * component is the resource or its nearest ancestor with a resource type, inside the page
+     * content; the dialog is addressed through {@code /mnt/override}, where the resource merger
+     * provides the dialog inherited from the resource super types.
+     *
+     * @param target the resource to build a dialog link for
+     * @return the URL of the dialog, or {@code null} if the resource belongs to no component with a
+     * dialog
+     */
+    protected @Nullable String dialogUrl(@Nullable final Resource target) {
+        if (target == null || !target.getPath().matches("^/(content(?!/dam/)|conf)/.*/jcr:content/.*")) {
+            return null;
+        }
+        Resource component = target;
+        String resourceType = null;
+        while (component != null && !JCR_CONTENT.equals(component.getName())) {
+            resourceType = component.getValueMap().get(SLING_RESOURCE_TYPE, String.class);
+            if (resourceType != null) {
+                break;
+            }
+            component = component.getParent();
+        }
+        if (resourceType == null) {
+            return null;
+        }
+        final Resource definition = component.getResourceResolver().getResource(resourceType);
+        return definition != null && hasDialog(definition)
+                ? "/mnt/override" + definition.getPath() + "/_cq_dialog.html" + component.getPath()
+                : null;
+    }
+
+    /**
+     * The page which shows the edit dialog of a component on its own: the dialog alone is rendered
+     * closed by AEM, this page loads it into a frame and opens it.
+     *
+     * @param target the selected resource
+     * @return the HTML page, or 'not found' if the resource has no component dialog
+     */
+    protected @NotNull Result<?> componentDialog(@Nullable final Resource target) {
+        final String dialogUrl = dialogUrl(target);
+        if (dialogUrl != null) {
+            try (final InputStream template = AemActions.class.getResourceAsStream(DIALOG_PAGE)) {
+                if (template != null) {
+                    final String page = IOUtils.toString(template, StandardCharsets.UTF_8)
+                            .replace("${dialog}", browser().manager.xssapi().encodeForHTMLAttr(dialogUrl));
+                    return new Result<>(new StringReader(page), DIALOG_PAGE_TYPE);
+                }
+            } catch (IOException ex) {
+                return new Result<>(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            }
+        }
+        return new Result<>(HttpServletResponse.SC_NOT_FOUND);
+    }
+
+    /**
+     * Searches a component definition and its super types for an edit dialog.
+     *
+     * @param definition the component resource (below '/apps' or '/libs')
+     * @return whether an edit dialog is defined
+     */
+    protected boolean hasDialog(@NotNull Resource definition) {
+        for (int depth = 0; definition != null && depth < 10; depth++) {
+            if (definition.getChild(CQ_DIALOG) != null) {
+                return true;
+            }
+            final String superType = definition.getResourceSuperType();
+            definition = superType != null ? definition.getResourceResolver().getResource(superType) : null;
+        }
+        return false;
+    }
+
+    /**
      * The AEM Assets/Sites/Experience-Fragments management console URL for the resource.
      *
      * @param target the resource to build a management link for
@@ -250,6 +356,26 @@ public class AemActions extends DefaultActions {
                             return manageUrl;
                         }
                     }));
+            // one 'properties' action for both, so that the remembered action of the menu button
+            // always shows the properties of what is actually selected
+            final String dialogUrl = dialogUrl(target);
+            Optional.ofNullable(dialogUrl != null ? dialogUrl : propertiesUrl(target)).ifPresent(propertiesUrl ->
+                    actions.put("properties", new ActionImpl("properties", "card-list", "Properties", "_blank",
+                            dialogUrl != null ? "opens the edit dialog of the selected component"
+                                    : "opens the page properties of the containing page") {
+                        @Override
+                        public @Nullable String link() {
+                            // a component dialog is shown by 'process', the page properties directly
+                            return dialogUrl != null ? link(target) : propertiesUrl;
+                        }
+
+                        @Override
+                        public @NotNull Result<?> process(@NotNull final SlingHttpServletRequest request,
+                                                          @NotNull final SlingHttpServletResponse response,
+                                                          @NotNull final List<String> selectors) {
+                            return componentDialog(browser().manager.requestResource(request));
+                        }
+                    }));
             if (isPublishTarget(target)) {
                 actions.put("activate", new ActionImpl("activate", "cloud-arrow-up", "Activate (tree)", null,
                         "triggers a deep tree activation if a page or folder is selected, on a page content or on an asset the selected resource is activated only",
@@ -262,7 +388,7 @@ public class AemActions extends DefaultActions {
 
                     @Override
                     public @NotNull String method() {
-                        return "GET";
+                        return "POST";
                     }
 
                     @Override
@@ -287,7 +413,7 @@ public class AemActions extends DefaultActions {
 
                     @Override
                     public @NotNull String method() {
-                        return "GET";
+                        return "POST";
                     }
 
                     @Override
@@ -331,6 +457,8 @@ public class AemActions extends DefaultActions {
         private final String error;
 
         /**
+         * Creates an action result.
+         *
          * @param targets the paths that were actually replicated
          * @param error   an error message, or {@code null} if the action succeeded
          */
@@ -502,6 +630,11 @@ public class AemActions extends DefaultActions {
         }
     }
 
+    /**
+     * The reflective facade of the AEM replication service.
+     *
+     * @return the replicator facade, or {@code null} if the AEM replication service is not available
+     */
     protected @Nullable AemReplicator replicator() {
         final ServiceReference<?> reference = bundleContext.getServiceReference(AemReplicator.SERVICE_CLASS);
         if (reference != null) {

@@ -36,6 +36,11 @@ public class TestManager implements Manager {
     }
 
     @Override
+    public boolean isPermitted(@NotNull SlingHttpServletRequest request, @NotNull String key) {
+        return true;
+    }
+
+    @Override
     public @Nullable <T> T getService(Class<T> service) {
         return null;
     }
